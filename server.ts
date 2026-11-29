@@ -52,6 +52,7 @@ export function createApp() {
 }
 
 const app = createApp();
+export default app;
 
 async function startServer() {
   const dbStatus = await checkDatabaseConnection();
@@ -76,4 +77,6 @@ async function startServer() {
   process.on("SIGINT", shutdown);
 }
 
-startServer();
+if (!process.env.VERCEL) {
+  startServer();
+}
