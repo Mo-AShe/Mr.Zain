@@ -15,6 +15,8 @@ import {
   COLOR_OPTIONS,
   escapeHtml,
   formatPriceEGP,
+  registerColorNamePair,
+  resolveColorMeta,
 } from "../utils/formatters.js";
 import {
   addAdminProductImageRequest,
@@ -441,40 +443,55 @@ function openCreateProductModal({ onCreated, onAuthError }) {
 function openVariantModal({ product, existing = null, onSaved, onAuthError }) {
   const lang = getLanguage();
   const isEdit = Boolean(existing);
+  const findNearestColor = (hex) => {
+    const parseHex = (value) => {
+      if (!/^#[0-9a-f]{6}$/i.test(String(value))) return null;
+      return [
+        parseInt(value.slice(1, 3), 16),
+        parseInt(value.slice(3, 5), 16),
+        parseInt(value.slice(5, 7), 16),
+      ];
+    };
+    const target = parseHex(hex);
+    if (!target) return null;
+
+    let nearest = null;
+    let nearestDistance = Infinity;
+    COLOR_OPTIONS.forEach(({ value }) => {
+      const meta = resolveColorMeta(value);
+      const candidate = parseHex(meta.hex);
+      if (!candidate) return;
+      const distance =
+        (target[0] - candidate[0]) ** 2 +
+        (target[1] - candidate[1]) ** 2 +
+        (target[2] - candidate[2]) ** 2;
+      if (distance < nearestDistance) {
+        nearestDistance = distance;
+        nearest = meta;
+      }
+    });
+    return nearest;
+  };
   const selectedSize =
     VARIANT_SIZE_OPTIONS.find(
       (size) => size.toLowerCase() === String(existing?.size || "").toLowerCase()
     ) || existing?.size;
-  const selectedColor =
-    COLOR_OPTIONS.find(
-      ({ value }) => value.toLowerCase() === String(existing?.color || "").toLowerCase()
-    )?.value || existing?.color;
+  const existingColorMeta = resolveColorMeta(existing?.color || "");
+  const initialPickerHex = /^#[0-9a-f]{6}$/i.test(existingColorMeta.hex)
+    ? existingColorMeta.hex
+    : "#777777";
   const sizeOptions = VARIANT_SIZE_OPTIONS.map(
     (size) =>
       `<option value="${escapeHtml(size)}" ${
         size === selectedSize ? "selected" : ""
       }>${escapeHtml(size)}</option>`
   );
-  const colorOptions = COLOR_OPTIONS.map(({ value, name_ar }) => {
-    const label = lang === "ar" ? name_ar : value;
-    return `<option value="${escapeHtml(value)}" ${
-      value === selectedColor ? "selected" : ""
-    }>${escapeHtml(label)}</option>`;
-  });
   const isKnownSize = VARIANT_SIZE_OPTIONS.some(
     (size) => size.toLowerCase() === existing?.size?.toLowerCase()
-  );
-  const isKnownColor = COLOR_OPTIONS.some(
-    ({ value }) => value.toLowerCase() === existing?.color?.toLowerCase()
   );
   if (existing?.size && !isKnownSize) {
     sizeOptions.push(
       `<option value="${escapeHtml(existing.size)}" selected>${escapeHtml(existing.size)}</option>`
-    );
-  }
-  if (existing?.color && !isKnownColor) {
-    colorOptions.push(
-      `<option value="${escapeHtml(existing.color)}" selected>${escapeHtml(existing.color)}</option>`
     );
   }
 
@@ -496,11 +513,19 @@ function openVariantModal({ product, existing = null, onSaved, onAuthError }) {
         </div>
 
         <div class="field">
-          <label class="field__label" for="var-color">${escapeHtml(t("adminCatalog.variants.color", lang))} *</label>
-          <select id="var-color" class="input" required>
-            <option value="">${escapeHtml(t("adminCatalog.variants.colorPlaceholder", lang))}</option>
-            ${colorOptions.join("")}
-          </select>
+          <label class="field__label" for="var-color-picker">${escapeHtml(t("adminCatalog.variants.color", lang))}</label>
+          <input id="var-color-picker" class="input" type="color" value="${escapeHtml(initialPickerHex)}" />
+        </div>
+
+        <div class="field">
+          <label class="field__label" for="var-color-en">${escapeHtml(t("adminCatalog.nameEn", lang))} - ${escapeHtml(t("adminCatalog.variants.color", lang))} *</label>
+          <input id="var-color-en" class="input" type="text" maxlength="60" autocomplete="off" required value="${escapeHtml(existing?.color || "")}" />
+          <span class="field__hint">${escapeHtml(t("adminCatalog.variants.colorHint", lang))}</span>
+        </div>
+
+        <div class="field">
+          <label class="field__label" for="var-color-ar">${escapeHtml(t("adminCatalog.nameAr", lang))} - ${escapeHtml(t("adminCatalog.variants.color", lang))} *</label>
+          <input id="var-color-ar" class="input" type="text" maxlength="60" autocomplete="off" dir="rtl" required value="${escapeHtml(existingColorMeta.name_ar || "")}" />
           <span class="field__hint">${escapeHtml(t("adminCatalog.variants.colorHint", lang))}</span>
         </div>
 
@@ -537,6 +562,16 @@ function openVariantModal({ product, existing = null, onSaved, onAuthError }) {
   const form = document.getElementById("admin-variant-form");
   const errBox = document.getElementById("admin-var-err");
   const submitBtn = document.getElementById("var-submit-btn");
+  const colorPicker = document.getElementById("var-color-picker");
+  const colorEn = document.getElementById("var-color-en");
+  const colorAr = document.getElementById("var-color-ar");
+
+  colorPicker?.addEventListener("input", () => {
+    const meta = findNearestColor(colorPicker.value);
+    if (!meta) return;
+    if (colorEn) colorEn.value = meta.name_en;
+    if (colorAr) colorAr.value = meta.name_ar;
+  });
 
   document.getElementById("var-cancel-btn")?.addEventListener("click", closeModal);
 
@@ -546,7 +581,9 @@ function openVariantModal({ product, existing = null, onSaved, onAuthError }) {
     errBox.hidden = true;
 
     const size = document.getElementById("var-size").value.trim();
-    const color = document.getElementById("var-color").value.trim();
+    const colorInput = document.getElementById("var-color-en").value;
+    const colorAr = document.getElementById("var-color-ar").value.trim().replace(/\s+/g, " ");
+    const normalizedInput = colorInput.trim().replace(/\s+/g, " ");
     const priceRaw = document.getElementById("var-price").value.trim();
     const isActive = document.getElementById("var-active").checked;
 
@@ -555,11 +592,49 @@ function openVariantModal({ product, existing = null, onSaved, onAuthError }) {
       errBox.hidden = false;
       return;
     }
-    if (!color) {
+    if (!normalizedInput) {
       errBox.textContent = t("adminCatalog.variants.errColor", curLang);
       errBox.hidden = false;
       return;
     }
+    if (!colorAr) {
+      errBox.textContent = t("adminCatalog.variants.errColor", curLang);
+      errBox.hidden = false;
+      return;
+    }
+    if (normalizedInput.length > 60) {
+      errBox.textContent = t("adminCatalog.variants.errColor", curLang);
+      errBox.hidden = false;
+      return;
+    }
+
+    let color;
+    const normalizedKey = normalizedInput.toLowerCase();
+    if (isEdit && normalizedKey === String(existing?.color || "").trim().replace(/\s+/g, " ").toLowerCase()) {
+      color = existing.color;
+    } else {
+      const matchingVariant = (Array.isArray(product.variants) ? product.variants : []).find(
+        (variant) =>
+          variant &&
+          variant.id !== existing?.id &&
+          String(variant.color || "").trim().replace(/\s+/g, " ").toLowerCase() === normalizedKey
+      );
+      if (matchingVariant) {
+        color = String(matchingVariant.color);
+      } else {
+        const canonicalColor = COLOR_OPTIONS.find(
+          ({ value }) => value.toLowerCase() === normalizedKey
+        );
+        if (canonicalColor) {
+          color = canonicalColor.value;
+        } else {
+          color = normalizedInput
+            .toLowerCase()
+            .replace(/\b\w/g, (letter) => letter.toUpperCase());
+        }
+      }
+    }
+    registerColorNamePair(color, colorAr);
 
     let price;
     if (priceRaw !== "") {
