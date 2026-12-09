@@ -72,12 +72,121 @@ export const COLOR_OPTIONS = Object.entries(COLOR_MAP)
     name_ar: meta.ar,
   }));
 
+const CSS_COLOR_HEX_CACHE = new Map();
+const ENGLISH_COLOR_NAMES = new Map();
+const ARABIC_COLOR_NAMES = new Map();
+const COLOR_NAME_PAIRS_STORAGE_KEY = "mrZainAdminColorNamePairs";
+
+function loadColorNamePairs() {
+  if (typeof localStorage === "undefined") return;
+  try {
+    const stored = JSON.parse(localStorage.getItem(COLOR_NAME_PAIRS_STORAGE_KEY) || "{}");
+    Object.entries(stored).forEach(([english, arabic]) => {
+      if (typeof english === "string" && typeof arabic === "string") {
+        ENGLISH_COLOR_NAMES.set(english.toLowerCase(), arabic);
+        ARABIC_COLOR_NAMES.set(arabic.toLowerCase(), english);
+      }
+    });
+  } catch {
+    return;
+  }
+}
+
+export function registerColorNamePair(english, arabic) {
+  if (typeof english !== "string" || typeof arabic !== "string") return;
+  const englishName = english.trim().replace(/\s+/g, " ");
+  const arabicName = arabic.trim().replace(/\s+/g, " ");
+  if (!englishName || !arabicName) return;
+
+  ENGLISH_COLOR_NAMES.set(englishName.toLowerCase(), arabicName);
+  ARABIC_COLOR_NAMES.set(arabicName.toLowerCase(), englishName);
+
+  if (typeof localStorage !== "undefined") {
+    try {
+      const stored = JSON.parse(localStorage.getItem(COLOR_NAME_PAIRS_STORAGE_KEY) || "{}");
+      stored[englishName] = arabicName;
+      localStorage.setItem(COLOR_NAME_PAIRS_STORAGE_KEY, JSON.stringify(stored));
+    } catch {
+      return;
+    }
+  }
+}
+
+loadColorNamePairs();
+
+export function cssColorToHex(name) {
+  if (typeof name !== "string") return null;
+  const key = name.toLowerCase().replace(/\s+/g, "");
+  if (!key) return null;
+  if (CSS_COLOR_HEX_CACHE.has(key)) return CSS_COLOR_HEX_CACHE.get(key);
+
+  if (typeof window === "undefined" || typeof document === "undefined") return null;
+
+  try {
+    const style = new Option().style;
+    style.color = key;
+    if (!style.color) {
+      CSS_COLOR_HEX_CACHE.set(key, null);
+      return null;
+    }
+
+    const canvas = document.createElement("canvas");
+    const context = canvas.getContext("2d");
+    if (!context) {
+      CSS_COLOR_HEX_CACHE.set(key, null);
+      return null;
+    }
+    context.fillStyle = key;
+    const resolved = context.fillStyle;
+    if (typeof resolved !== "string" || !/^#[0-9a-f]{6}$/i.test(resolved)) {
+      CSS_COLOR_HEX_CACHE.set(key, null);
+      return null;
+    }
+
+    CSS_COLOR_HEX_CACHE.set(key, resolved);
+    return resolved;
+  } catch {
+    CSS_COLOR_HEX_CACHE.set(key, null);
+    return null;
+  }
+}
+
 export function resolveColorMeta(colorName) {
   const raw = typeof colorName === "string" ? colorName.trim() : "";
-  const matched = COLOR_MAP[raw.toLowerCase()];
+  const normalized = raw.toLowerCase();
+  const pairedArabic = ENGLISH_COLOR_NAMES.get(normalized);
+  const pairedEnglish = ARABIC_COLOR_NAMES.get(normalized);
+  if (pairedArabic || pairedEnglish) {
+    return {
+      name_en: pairedEnglish || raw,
+      name_ar: pairedArabic || raw,
+      hex: cssColorToHex(pairedEnglish || raw) || "#777777",
+    };
+  }
+  let matched = COLOR_MAP[normalized];
+
+  if (!matched) {
+    const canonicalMatch = Object.entries(COLOR_MAP).find(([name, meta]) => {
+      const titleCaseName = name.replace(/\b[a-z]/g, (letter) => letter.toUpperCase());
+      return (
+        titleCaseName.toLowerCase() === normalized ||
+        String(meta.ar).toLowerCase() === normalized
+      );
+    });
+    if (canonicalMatch) {
+      const [name, meta] = canonicalMatch;
+      matched = meta;
+      return {
+        name_en: name.replace(/\b[a-z]/g, (letter) => letter.toUpperCase()),
+        name_ar: meta.ar,
+        hex: meta.hex,
+      };
+    }
+  }
+
   return {
     name_en: raw,
     name_ar: matched?.ar || raw,
-    hex: matched?.hex || "#777777",
+    hex: matched?.hex || cssColorToHex(raw) || "#777777",
   };
 }
